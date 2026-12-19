@@ -1,4 +1,4 @@
-//! TrayBin v2.1.5 Autostart Menu Preview — Windows-native context menu, no WebView windows.
+//! TrayBin v2.1.6 Stable — Windows-native context menu, no WebView windows.
 #![cfg_attr(not(windows), allow(unused))]
 #[cfg(not(windows))]
 compile_error!("TrayBin uses Windows Shell APIs and must be built on Windows.");

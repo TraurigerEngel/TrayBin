@@ -1,0 +1,92 @@
+name: TrayBin v2.1.6 Stable
+on:
+  push:
+    branches: [release/v2.1.6]
+    paths: ['.github/workflows/release-v216.yml']
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+      - run: npm ci --no-fund --no-audit --ignore-scripts --include=optional
+      - run: npm run verify:static
+      - run: npm run build:release
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory Preview
+          Copy-Item src-tauri/target/release/traybin.exe Preview/TrayBin.exe
+          Get-FileHash Preview/TrayBin.exe | Format-List
+          $app = Start-Process ./Preview/TrayBin.exe -PassThru
+          try {
+            Start-Sleep -Seconds 7
+            $app.Refresh()
+            if ($app.HasExited) { throw "TrayBin exited during startup" }
+            $other = Start-Process ./Preview/TrayBin.exe -PassThru
+            if (!$other.WaitForExit(10000) -or $app.HasExited) { throw "Single instance failed" }
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
+      - name: Pack and verify archives
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          Compress-Archive Preview/TrayBin.exe out/TrayBin_v2.1.6_Stable_Update.zip
+          Compress-Archive -Path Preview/TrayBin.exe,README_RU.md,LICENSE -DestinationPath out/TrayBin_v2.1.6_Stable_Portable.zip
+          Expand-Archive out/TrayBin_v2.1.6_Stable_Update.zip checkUpdate
+          if ((Get-FileHash checkUpdate/TrayBin.exe).Hash -ne (Get-FileHash Preview/TrayBin.exe).Hash) {throw 'Wrong update executable'}
+          git archive --format=zip --output=out/TrayBin_v2.1.6_Stable_Source.zip HEAD
+          if ($LASTEXITCODE) {throw 'Source archive failed'}
+          Expand-Archive out/TrayBin_v2.1.6_Stable_Portable.zip checkPortable
+          Expand-Archive out/TrayBin_v2.1.6_Stable_Source.zip checkSource
+          if ((Get-ChildItem checkUpdate -Recurse -Force).Count -ne 1) {throw 'Unexpected portable contents'}
+          if ((Get-FileHash checkPortable/TrayBin.exe).Hash -ne (Get-FileHash Preview/TrayBin.exe).Hash) {throw 'Wrong executable'}
+          if (Get-ChildItem checkSource -File -Recurse -Force -Include *.log,config.ini,*.exe,*.tmp) {throw 'Unexpected file in sources'}
+          Push-Location checkSource
+          npm run verify:static
+          if ($LASTEXITCODE) {throw 'Invalid sources'}
+          Pop-Location
+          Get-ChildItem out/*.zip | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLowerInvariant() + '  ' + $_.Name } | Set-Content out/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-v216
+          path: out/*
+          if-no-files-found: error
+  release:
+    needs: [windows, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-v216
+          path: out
+      - name: Publish stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          sha256sum -c SHA256SUMS.txt
+          unzip -q *_Source.zip -d verify
+          (cd verify && sha256sum -c SOURCE_ARCHIVE_SHA256.txt)
+          gh release create v2.1.6 *.zip SHA256SUMS.txt --target "$GITHUB_SHA" --title 'TrayBin v2.1.6 Stable' --notes-file ../RELEASE_NOTES_RU.md --latest
+          gh release download v2.1.6 -D check
+          cd check
+          sha256sum -c SHA256SUMS.txt

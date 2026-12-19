@@ -1,6 +1,10 @@
-# TrayBin v2.1.5 — Autostart Menu (Stable)
+# TrayBin v2.1.6 — Stable
 
 Лёгкая утилита для корзины Windows 11 x64. Работает исключительно в системном трее, без дополнительных окон и WebView.
+
+[Скачать v2.1.6](https://github.com/TraurigerEngel/TrayBin/releases/tag/v2.1.6) · [Что изменилось](RELEASE_NOTES_RU.md)
+
+Для обновления выберите «Выйти» в меню значка и замените только TrayBin.exe из архива Update в текущей папке.
 
 ## Управление
 

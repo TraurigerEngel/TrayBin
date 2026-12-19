@@ -1,2 +1,3 @@
-TrayBin 2.1.5 Autostart Menu Stable
-Windows x64 Release EXE verified SHA-256: d7f9aa17628db4638b9fbf9bbcf1bb25f18e5fca219743f86ba33547243ffc08
+TrayBin 2.1.6 Stable
+Based on tested HF1 commit 8b7abc1381867704c82917c12d411e9773e56285.
+See SHA256SUMS.txt in GitHub Release v2.1.6 for archive hashes.

@@ -1,4 +1,4 @@
-# TrayBin 2.1.5 Preview - first build from a fresh full-source archive.
+# TrayBin 2.1.6 Stable - first build from a fresh full-source archive.
 # Intended for Windows 11 x64, PowerShell 5.1+, Node.js and the Rust MSVC toolchain.
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
@@ -23,7 +23,7 @@ try {
     Write-Host '[3/3] Running project tests and Windows Release build...' -ForegroundColor Cyan
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'BUILD-RELEASE.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Windows release build failed.' }
-    Write-Host 'TrayBin v2.1.5 Preview build complete.' -ForegroundColor Green
+    Write-Host 'TrayBin v2.1.6 Stable build complete.' -ForegroundColor Green
     exit 0
 } catch {
     Write-Host ('FIRST BUILD FAILED: ' + $_.Exception.Message) -ForegroundColor Red
