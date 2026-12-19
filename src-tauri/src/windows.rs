@@ -200,10 +200,14 @@ pub fn open_recycle_bin() -> Result<(), String> {
         .arg("shell:RecycleBinFolder").spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+fn has_items(status: Result<(u64,u64),String>) -> Result<bool,String> {
+    status.map(|(items,_)| items > 0)
+}
 pub fn empty_recycle_bin() -> Result<(), String> {
-    if query(None).map(|x| x.0).unwrap_or(0) == 0 { return Ok(()); }
+    if !has_items(query(None))? { return Ok(()); }
     // Show the native Shell confirmation and progress, as in TrayBin 1.1.14.
     let ole = unsafe { OleInitialize(ptr::null_mut()) };
+    if ole < 0 { return Err(format!("OleInitialize: 0x{:08X}", ole as u32)); }
     let hr = unsafe { SHEmptyRecycleBinW(ptr::null_mut(), ptr::null(), 0) };
     if ole >= 0 { unsafe { OleUninitialize(); } }
     if hr == 0 { Ok(()) }
@@ -214,6 +218,11 @@ pub fn empty_recycle_bin() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn preflight_preserves_errors_and_zero_byte_items() {
+        assert_eq!(has_items(Ok((0,0))), Ok(false));
+        assert_eq!(has_items(Ok((1,0))), Ok(true));
+        assert_eq!(has_items(Err("offline".to_string())), Err("offline".to_string()));
+    }
     #[test] fn own_command_quotes() {
         assert!(own_command(r#""C:\\Tools\\TrayBin.exe""#, r"C:\\Tools\\TrayBin.exe"));
         assert!(!own_command(r#""C:\\Other\\TrayBin.exe""#, r"C:\\Tools\\TrayBin.exe"));

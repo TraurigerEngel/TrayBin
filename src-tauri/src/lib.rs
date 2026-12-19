@@ -98,32 +98,42 @@ mod app {
         format!("TrayBin · {} объектов · {}", s.items, size_text(s.size))
     }
 
-    fn update_tray(app: &AppHandle, snapshot: &windows::Snapshot) {
-        let Some(tray) = app.tray_by_id("main") else { return; };
-        let cache = app.state::<Cache>();
-        let index = choose_icon(snapshot);
-        if let Ok(mut last) = cache.icon_index.lock() {
-            if *last != Some(index) {
-                if let Ok(icon) = Image::from_bytes(ICONS[index]) {
-                    if tray.set_icon(Some(icon)).is_ok() { *last = Some(index); }
+    // Serialize tray writes on the GUI thread. Never wait for that thread
+    // while holding a cache lock that a menu callback might also need.
+    fn publish(app: &AppHandle, index: Option<usize>, tip: String) {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let cache = handle.state::<Cache>();
+            if cache.shutdown.is_stopped() { return; }
+            let Some(tray) = handle.tray_by_id("main") else { return; };
+            if let Some(index) = index {
+                let previous = cache.icon_index.lock().ok().and_then(|v| *v);
+                if previous != Some(index) {
+                    if let Ok(icon) = Image::from_bytes(ICONS[index]) {
+                        if tray.set_icon(Some(icon)).is_ok() {
+                            if let Ok(mut last) = cache.icon_index.lock() { *last = Some(index); }
+                        }
+                    }
                 }
             }
-        }
-        let next_tip = tooltip(snapshot);
-        if let Ok(mut last) = cache.tooltip.lock() {
-            if last.as_ref() != Some(&next_tip) {
-                if tray.set_tooltip(Some(next_tip.as_str())).is_ok() { *last = Some(next_tip); }
+            let changed = cache.tooltip.lock().map(|v| v.as_ref() != Some(&tip)).unwrap_or(true);
+            if changed && tray.set_tooltip(Some(tip.as_str())).is_ok() {
+                if let Ok(mut last) = cache.tooltip.lock() { *last = Some(tip); }
             }
-        };
+        });
+    }
+
+    fn known_icon(snapshot: &windows::Snapshot) -> Option<usize> {
+        snapshot.available.then(|| choose_icon(snapshot))
     }
 
     fn set_tray_error(app: &AppHandle, operation: &str, error: &str) {
-        // No extra application windows: failures are visible through the tray tooltip.
-        let message = format!("TrayBin · Ошибка {}: {}", operation, error);
-        if let Some(tray) = app.tray_by_id("main") {
-            if tray.set_tooltip(Some(message.as_str())).is_ok() {
-                if let Ok(mut last) = app.state::<Cache>().tooltip.lock() { *last = Some(message); }
-            }
+        publish(app, None, format!("TrayBin · Ошибка {}: {}", operation, error));
+    }
+
+    fn open_bin(app: &AppHandle) {
+        if let Err(error) = windows::open_recycle_bin() {
+            set_tray_error(app, "открытия", &error);
         }
     }
 
@@ -133,7 +143,9 @@ mod app {
         let snapshot = windows::snapshot(EMPTYING.load(Ordering::Acquire));
         if let Ok(mut last) = cache.counters.lock() { *last = Some(Counters::from(&snapshot)); }
         if let Ok(mut last) = cache.last_full.lock() { *last = Some(Instant::now()); }
-        update_tray(app, &snapshot);
+        if !EMPTYING.load(Ordering::Acquire) {
+            publish(app, known_icon(&snapshot), tooltip(&snapshot));
+        }
     }
 
     fn poll(app: &AppHandle) {
@@ -161,11 +173,13 @@ mod app {
             return Err("Очистка уже выполняется".into());
         }
         let busy_guard = EmptyGuard;
-        refresh_full(&app);
+        publish(&app, None, "TrayBin · Очистка корзины…".into());
         let result = tauri::async_runtime::spawn_blocking(windows::empty_recycle_bin)
             .await.map_err(|e| e.to_string());
         drop(busy_guard);
-        refresh_full(&app);
+        let handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || refresh_full(&handle))
+            .await.map_err(|e| e.to_string())?;
         result?
     }
     fn start_empty(app: &AppHandle) {
@@ -192,13 +206,14 @@ mod app {
                 };
                 let routing = Arc::clone(router);
                 let shutdown = Arc::clone(&app.state::<Cache>().shutdown);
-                let wait = unsafe { windows::GetDoubleClickTime() }.clamp(200, 900);
+                let wait = unsafe { windows::GetDoubleClickTime() }.clamp(200, 5000);
+                let handle = app.clone();
                 thread::spawn(move || {
-                    thread::sleep(Duration::from_millis(wait as u64 + 30));
+                    if shutdown.wait_for_stop(Duration::from_millis(wait as u64 + 30)) { return; }
                     let valid = routing.lock().map(|s| s.sequence == sequence &&
                         !s.last_double.is_some_and(|t| t.elapsed() < Duration::from_millis(650))).unwrap_or(false);
                     if valid && !shutdown.is_stopped() && !EMPTYING.load(Ordering::Acquire) {
-                        let _ = windows::open_recycle_bin();
+                        open_bin(&handle);
                     }
                 });
             },
@@ -237,7 +252,7 @@ mod app {
                     .menu(&menu)
                     .show_menu_on_left_click(false)
                     .on_menu_event(move |app, event| match event.id.as_ref() {
-                        "tray_open" => { let _ = windows::open_recycle_bin(); },
+                        "tray_open" => { open_bin(app); },
                         "tray_empty" => start_empty(app),
                         "tray_startup" => {
                             // The native check item toggles before this callback.
@@ -262,9 +277,9 @@ mod app {
                     })
                     .build(app)?;
                 let app_handle = app.handle().clone();
-                refresh_full(&app_handle);
                 let stop = Arc::clone(&shutdown);
                 thread::Builder::new().name("traybin-poll".into()).spawn(move || {
+                    refresh_full(&app_handle);
                     while !stop.wait_for_stop(POLL_INTERVAL) {
                         poll(&app_handle);
                     }
@@ -309,6 +324,14 @@ mod app {
             signal.stop();
             assert!(join.join().expect("worker thread panicked"));
             assert!(signal.is_stopped());
+        }
+        #[test]
+        fn missing_data_is_not_an_empty_bin() {
+            let mut s = mock_snapshot(0, 0, 0, false);
+            assert_eq!(known_icon(&s), Some(0));
+            s.available = false;
+            assert_eq!(known_icon(&s), None);
+            assert!(tooltip(&s).contains("Не удалось"));
         }
         #[test]
         fn original_classic_icon_thresholds() {

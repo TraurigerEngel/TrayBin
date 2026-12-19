@@ -71,7 +71,7 @@ test('Autostart checkbox uses the existing registry helper and always resynchron
 });
 test('Menu actions use existing Windows Shell functionality and real app exit', () => {
   const c = core();
-  assert.match(c, /"tray_open"\s*=>\s*\{\s*let _ = windows::open_recycle_bin\(\)/);
+  assert.match(c, /"tray_open"\s*=>\s*\{\s*open_bin\(app\)/);
   assert.match(c, /"tray_empty"\s*=>\s*start_empty\(app\)/);
   assert.match(c, /"tray_exit"\s*=>\s*\{[^}]*shutdown\.stop\(\);[^}]*app\.exit\(0\)/);
   assert.match(read('src-tauri/src/windows.rs'), /SHEmptyRecycleBinW\(ptr::null_mut\(\), ptr::null\(\), 0\)/);
